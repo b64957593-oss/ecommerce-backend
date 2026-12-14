@@ -4,6 +4,8 @@ A REST API for an online store: catalog, cart, checkout, orders, coupons and rev
 It is built only on Node's own modules (`node:http`, `node:sqlite`, `node:crypto`,
 `node:test`), so there's no `npm install` and no dependencies to keep up to date.
 
+![A real shopping session against the API: browse, register, add to cart, check out with a coupon, a stock check refusing an oversized order, payment and admin stats](docs/screenshot.png)
+
 ## Features
 
 - **Accounts:** register and log in. Passwords are hashed with scrypt, and sign-ins
