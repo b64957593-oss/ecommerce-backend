@@ -109,3 +109,7 @@ test/api.test.js
 ```
 
 Payment is simulated. A real store would mark orders paid from a payment provider's webhook.
+
+## Author
+
+Made by [b64957593-oss](https://github.com/b64957593-oss).
