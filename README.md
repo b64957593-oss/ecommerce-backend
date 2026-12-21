@@ -1,8 +1,8 @@
 # E-commerce Backend
 
 A REST API for an online store: catalog, cart, checkout, orders, coupons and reviews.
-It is built only on Node's own modules (`node:http`, `node:sqlite`, `node:crypto`,
-`node:test`), so there's no `npm install` and no dependencies to keep up to date.
+It is pure Python and uses only the standard library (`http.server`, `sqlite3`, `hashlib`,
+`unittest`), so there's nothing to `pip install` and no dependencies to keep up to date.
 
 ![A real shopping session against the API: browse, register, add to cart, check out with a coupon, a stock check refusing an oversized order, payment and admin stats](docs/screenshot.png)
 
@@ -17,7 +17,7 @@ It is built only on Node's own modules (`node:http`, `node:sqlite`, `node:crypto
 - **Checkout:** one SQLite transaction reserves stock with a conditional update
   (`stock >= qty`), applies a coupon, snapshots prices into the order and empties the
   cart. Two shoppers can never both buy the last unit. If any item is short, nothing
-  changes.
+  changes. A test runs ten checkouts at once against three units to prove it.
 - **Order lifecycle:** `pending → paid → shipped → delivered`, with cancellation from
   `pending` or `paid`. Cancelling puts the stock back. Illegal moves return 409.
 - **Reviews:** only from customers who bought the product, one per customer.
@@ -28,27 +28,29 @@ It is built only on Node's own modules (`node:http`, `node:sqlite`, `node:crypto
 
 ## Run it
 
-Needs Node 22.13 or later (built-in SQLite).
+Needs Python 3.11 or later.
 
 ```bash
-npm run seed     # creates store.db with demo products, an admin account and the WELCOME10 coupon
-npm start        # http://localhost:3000
+python -m store.seed     # creates store.db with demo products, an admin account and the WELCOME10 coupon
+python -m store          # http://localhost:3000
 ```
 
 The seed script prints the admin password once. You can choose it with `ADMIN_EMAIL` /
-`ADMIN_PASSWORD`. Other settings: `PORT`, `DB_PATH`, `LOG_REQUESTS=1`, and `TOKEN_SECRET`.
+`ADMIN_PASSWORD`. Other settings: `HOST` (default `127.0.0.1`), `PORT`, `DB_PATH`,
+`LOG_REQUESTS=1`, and `TOKEN_SECRET`.
 Set `TOKEN_SECRET` in production. Without it, the server picks a random secret on
 start-up, which signs everyone out on every restart.
 
 ## Tests
 
 ```bash
-npm test
+python -m unittest discover -s tests -v
 ```
 
 The tests run against an in-memory database through real HTTP calls. They cover auth,
 permissions, catalog queries, the full purchase flow, atomic checkout when stock runs
-out, cancellation and restocking, order privacy and rate limiting.
+out, simultaneous checkouts and cancellations, order privacy, rate limiting and malformed
+requests.
 
 ## API
 
@@ -98,15 +100,19 @@ curl -s localhost:3000/api/orders -H "authorization: Bearer $TOKEN" -H 'content-
 ## Layout
 
 ```
-src/
-  server.js   entry point: config, start-up and graceful shutdown
-  app.js      routes and business rules
-  http.js     router, JSON body parsing, validation, errors
-  auth.js     password hashing, tokens, rate limiter
-  db.js       schema and transaction helper
-  seed.js     demo data
-test/api.test.js
+store/
+  __main__.py   entry point: settings, start-up and shutdown
+  app.py        routes and business rules
+  web.py        HTTP server, router, JSON body parsing, validation, errors
+  auth.py       password hashing, tokens, rate limiter
+  db.py         schema and a thread-safe SQLite wrapper with transactions
+  seed.py       demo data
+tests/test_api.py
 ```
+
+Requests run on their own threads and share one SQLite connection behind a lock. A
+transaction holds that lock from start to finish, so a check such as "is there enough
+stock?" can't go stale before the write that depends on it.
 
 Payment is simulated. A real store would mark orders paid from a payment provider's webhook.
 

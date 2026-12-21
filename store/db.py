@@ -1,6 +1,10 @@
-import { DatabaseSync } from 'node:sqlite';
+"""SQLite schema and a small thread-safe wrapper around one connection."""
 
-const SCHEMA = `
+import sqlite3
+import threading
+from contextlib import contextmanager
+
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -78,26 +82,63 @@ CREATE TABLE IF NOT EXISTS reviews (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (product_id, user_id)
 );
-`;
+"""
 
-/** Open (or create) the database and make sure the schema exists. */
-export function openDb(path = ':memory:') {
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA foreign_keys = ON;');
-  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
-  db.exec(SCHEMA);
-  return db;
-}
 
-/** Run fn inside a transaction; roll back if it throws. */
-export function transaction(db, fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-}
+class Database:
+    """One SQLite connection shared by all request threads.
+
+    Every statement takes the lock. transaction() holds it for the whole block, so
+    no other thread can read or write halfway through a checkout.
+    """
+
+    def __init__(self, path=":memory:"):
+        self._lock = threading.RLock()
+        self._depth = 0
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = lambda cur, row: {c[0]: v for c, v in zip(cur.description, row)}
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        if path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.executescript(SCHEMA)
+
+    def one(self, sql, *params):
+        """First row as a dict, or None."""
+        with self._lock:
+            return self._conn.execute(sql, params).fetchone()
+
+    def all(self, sql, *params):
+        with self._lock:
+            return self._conn.execute(sql, params).fetchall()
+
+    def insert(self, sql, *params):
+        """Run an INSERT and return the new row id."""
+        with self._lock:
+            return self._conn.execute(sql, params).lastrowid
+
+    def run(self, sql, *params):
+        """Run a write and return how many rows it changed."""
+        with self._lock:
+            return self._conn.execute(sql, params).rowcount
+
+    @contextmanager
+    def transaction(self):
+        """Commit on success, roll back on any exception. Nested blocks join the outer one."""
+        with self._lock:
+            if self._depth == 0:
+                self._conn.execute("BEGIN IMMEDIATE")
+            self._depth += 1
+            try:
+                yield self
+            except BaseException:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._conn.execute("ROLLBACK")
+                raise
+            self._depth -= 1
+            if self._depth == 0:
+                self._conn.execute("COMMIT")
+
+    def close(self):
+        with self._lock:
+            self._conn.close()
