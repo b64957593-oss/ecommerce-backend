@@ -28,7 +28,7 @@ It is pure Python and uses only the standard library (`http.server`, `sqlite3`, 
 
 ## Run it
 
-Needs Python 3.11 or later.
+Needs Python 3.12 or later.
 
 ```bash
 python -m store.seed     # creates store.db with demo products, an admin account and the WELCOME10 coupon
